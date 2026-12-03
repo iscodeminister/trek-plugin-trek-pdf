@@ -447,7 +447,7 @@ function niceStep(span, max) {
 }
 /** Elevation over distance in a w×h box; opts.grid adds height lines and distance ticks every opts.step km. */
 function drawProfile(doc, tr, color, x, y, w, h, opts = {}) {
-  const cx0 = x + 26, cw = w - 26, cy0 = y, ch = h - 12;
+  const gut = opts.bare ? 0 : 26, cx0 = x + gut, cw = w - gut, cy0 = y, ch = h - (opts.bare ? 0 : 12);
   const span = Math.max(tr.maxEle - tr.minEle, 20), lo = tr.minEle - span * 0.08, hi = tr.maxEle + span * 0.08;
   const total = tr.profile[tr.profile.length - 1][0] || 1;
   const pt = ([dist, ele]) => [cx0 + (dist / total) * cw, cy0 + ch - ((ele - lo) / (hi - lo)) * ch];
@@ -464,6 +464,7 @@ function drawProfile(doc, tr, color, x, y, w, h, opts = {}) {
   }
   doc.fill(tint(color, 0.82)).path([[...line, [cx0 + cw, cy0 + ch], [cx0, cy0 + ch]]]);
   doc.stroke(color).lineWidth(1.2).polyline(line);
+  if (opts.bare) return;
   doc.stroke(opts.grid ? MUTED : LINE).lineWidth(0.6).line(cx0, cy0 + ch, cx0 + cw, cy0 + ch);
   if (opts.grid) {
     for (let d = opts.step; d * 1000 < total - opts.step * 250; d += opts.step) {
@@ -746,18 +747,20 @@ async function renderPdf(data, opts = {}) {
   // ---- tours: each track with its own map, figures and elevation profile.
   if (sections.has('tours') && data.tours.length) {
     heading(t('tours'), t.n('nTours', data.tours.length), 150);
-    const MW = 200, MH = 128, RX = M + MW + 16, RW = W - MW - 16;
+    const MW = 150, MH = 112, RX = M + MW + 16, RW = W - MW - 16;
     const detailed = opts.tourDetail === 'full';
     for (const tour of data.tours) {
       const tr = tour.track;
       ensure(detailed ? 300 : MH + 40);
       y += 4;
       // Title row: name, then when it is planned.
-      const { when, figs } = tourInfo(data, tour, detailed);
+      const { when, figs } = tourInfo(data, tour, true);
       const ww = doc.measure(when, 9) + 10;
-      doc.fill(tour.color).circle(M + 4, y - 3.5, 4);
-      doc.text(doc.fit(tour.name, W - 14 - ww, 11.5, true), M + 14, y, { size: 11.5, bold: true, color: INK });
-      doc.text(when, M + W, y, { size: 9, color: MUTED, align: 'right' });
+      if (detailed) {
+        doc.fill(tour.color).circle(M + 4, y - 3.5, 4);
+        doc.text(doc.fit(tour.name, W - 14 - ww, 11.5, true), M + 14, y, { size: 11.5, bold: true, color: INK });
+        doc.text(when, M + W, y, { size: 9, color: MUTED, align: 'right' });
+      }
       y += 10;
       const figure = ([label, value], fx, fy, fw) => {
         doc.text(doc.fit(upper(label), fw - 6, 6.5, true), fx, fy + 8, { size: 6.5, bold: true, color: MUTED });
@@ -786,19 +789,34 @@ async function renderPdf(data, opts = {}) {
         for (const l of tour.notes ? noteLines(doc, tour.notes, W, 9) : []) { ensure(12); if (l.bullet) doc.text(l.bullet, M + l.bx, y, { size: 9, color: MUTED }); doc.text(l.text, M + l.x, y, { size: 9, bold: l.bold, color: l.bold ? INK : MUTED }); y += 12; }
         y += 2;
       } else {
-        const top = y;
+        // Compact, laid out like the tab's preview: the route's map on the left; on the right the
+        // name and when, one row of figures, the elevation profile and the places along the way.
+        const top = y - 10;
         drawMap(doc, tourMap(data, tour, MW, MH, { view: fromPreview(views[`t${tour.key}`], MW, MH) }), M, top);
-        // Figures, three to a row.
-        const fw = RW / 3;
-        figs.forEach((f, i) => figure(f, RX + (i % 3) * fw, top + Math.floor(i / 3) * 30, fw));
-        const used = top + Math.ceil(figs.length / 3) * 30 + 6;
-        // Elevation profile over distance, or the tour's notes when the track has no heights.
-        if (tr.profile) drawProfile(doc, tr, tour.color, RX, used, RW, top + MH - used, { locale: data.locale });
-        else if (tour.notes) {
-          let ny = used + 8;
-          for (const l of noteLines(doc, tour.notes, RW, 8.5, Math.max(1, Math.floor((top + MH - ny) / 11)))) { if (l.bullet) doc.text(l.bullet, RX + l.bx, ny, { size: 8.5, color: MUTED }); doc.text(l.text, RX + l.x, ny, { size: 8.5, bold: l.bold, color: MUTED }); ny += 11; }
+        let ry = top + 12;
+        doc.text(doc.fit(tour.name, RW - ww, 11.5, true), RX, ry, { size: 11.5, bold: true, color: INK });
+        doc.text(when, M + W, ry, { size: 9, color: MUTED, align: 'right' });
+        ry += 8;
+        // Figures flow left to right at their own widths and wrap when the row is full.
+        let fx = RX;
+        for (const [label, value] of figs) {
+          const fw = Math.max(doc.measure(label, 7.5), doc.measure(value, 11, true)) + 16;
+          if (fx > RX && fx + fw > RX + RW + 16) { fx = RX; ry += 30; }
+          doc.text(label, fx, ry + 9, { size: 7.5, color: MUTED });
+          doc.text(value, fx, ry + 23, { size: 11, bold: true, color: INK });
+          fx += fw;
         }
-        y = top + MH + 10;
+        ry += 32;
+        if (tr.profile) { drawProfile(doc, tr, tour.color, RX, ry, RW, 44, { bare: true }); ry += 44 + 6; }
+        const lines = [];
+        if (tour.positions.length) for (const l of doc.wrap(`${t('alongRoute')}: ${tour.positions.map((q) => q.name).join(' · ')}`, RW, 8.5)) lines.push({ text: l, x: 0 });
+        if (!tr.profile && tour.notes) lines.push(...noteLines(doc, tour.notes, RW, 8.5, 4).map((l, i) => (i === 0 && lines.length ? { ...l, gap: 4 } : l)));
+        for (const l of lines) {
+          ry += 11 + (l.gap || 0);
+          if (l.bullet) doc.text(l.bullet, RX + l.bx, ry, { size: 8.5, color: MUTED });
+          doc.text(l.text, RX + l.x, ry, { size: 8.5, bold: l.bold, color: MUTED });
+        }
+        y = Math.max(top + MH, ry + 4) + 12;
       }
       doc.stroke(LINE).lineWidth(0.5).line(M, y, M + W, y);
       y += 12;

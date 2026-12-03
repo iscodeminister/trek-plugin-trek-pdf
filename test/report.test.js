@@ -231,7 +231,8 @@ test('tours: track metrics match TREK, tours section renders, times come from th
   const all = doc.pages.flat().join('\n');
   const hex = (s, bold) => doc._runs(s, bold).map((r) => r.glyphs.map(([g]) => g.toString(16).padStart(4, '0')).join('')).join('');
   assert.ok(all.includes(hex('Tours', true)), 'heading drawn');
-  assert.ok(all.includes(hex('ASCENT', true)), 'figures drawn');
+  assert.ok(all.includes(hex('Ascent')), 'figures drawn');
+  assert.ok(all.includes(hex('Along the route: Fushimi Inari Taisha')), 'positions drawn');
   // Broken geometry is ignored, not fatal.
   const fx = structuredClone(fixtures);
   fx.trips['1'].days[2].assignments[1].tour_route_geometry = '{oops';
@@ -240,7 +241,7 @@ test('tours: track metrics match TREK, tours section renders, times come from th
   assert.strictEqual(d2.tours.length, 1);
 });
 
-test('tour detail: the detailed layout adds a gridded profile, average speed and positions', async () => {
+test('tour detail: compact shows every figure like the tab; detailed adds a large map and gridded profile', async () => {
   const { loadTrip, renderPdf } = require('../server/report');
   const h = createMockHost({ ...fixtures, grants: [...GRANTS, 'db:read:files'] });
   const data = await loadTrip(h.ctx, 1, {});
@@ -248,7 +249,7 @@ test('tour detail: the detailed layout adds a gridded profile, average speed and
   const compact = await renderPdf(data, { sections: ['tours'] });
   const full = await renderPdf(data, { sections: ['tours'], tourDetail: 'full' });
   const text = (doc) => doc.pages.flat().join('\n');
-  assert.ok(!text(compact).includes(hex(compact, 'AVERAGE SPEED', true)));
+  assert.ok(text(compact).includes(hex(compact, 'Average speed')));
   assert.ok(text(full).includes(hex(full, 'AVERAGE SPEED', true)));
   assert.ok(text(full).length > text(compact).length);
   // The route accepts the option; anything else means compact.
